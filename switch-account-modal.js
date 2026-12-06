@@ -83,6 +83,8 @@
       localStorage.removeItem('shelfy_store_id'); localStorage.removeItem('shelfy_store_name');
       if (typeof clearShelfyDataCaches === 'function') clearShelfyDataCaches();
       window.currentStoreId = null; window.currentStoreName = null;
+      // (in the app: in the system browser, Google refuses the WebView -- see auth.js)
+      if (window.shelfyNativeGoogle) return await window.shelfyNativeGoogle(location.pathname + location.search);
       const { error } = await window.supabaseClient.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.href } });
       if (error) throw error;
     } catch (e) { alert('Google sign-in failed: ' + e.message); }

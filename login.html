@@ -472,6 +472,8 @@ function resolveConfirm(result) {
   async function handleGoogleLogin() {
     try {
       const returnUrl = new URLSearchParams(window.location.search).get('return') || '/operations';
+      // (in the app: in the system browser, Google refuses the WebView -- see auth.js)
+      if (window.shelfyNativeGoogle) return await window.shelfyNativeGoogle('/' + returnUrl.replace(/^\//, ''));
       const baseUrl = 'https://www.shelfyai.com';
       const { data, error } = await supabaseClient.auth.signInWithOAuth({
         provider: 'google',

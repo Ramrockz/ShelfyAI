@@ -8,8 +8,9 @@
 // through Stripe, so in the app every purchase entry point is hidden and
 // /pricing + /plan are unreachable -- plans are bought on the website,
 // the app just uses whatever tier the account already has.
-// "Continue with Google" is hidden too: Google refuses OAuth inside an
-// embedded WebView (403 disallowed_useragent).
+// "Continue with Google": Google refuses OAuth inside an embedded WebView
+// (403 disallowed_useragent), so the app opens it in the system browser
+// (shelfyNativeGoogle below); app builds without that plugin hide the button.
 // auth.js is the one script every app page (and login.html) loads, which
 // is why this lives here instead of in each page.
 window.SHELFY_NATIVE_APP = /ShelfyApp\//.test(navigator.userAgent);
@@ -26,7 +27,9 @@ if (window.SHELFY_NATIVE_APP) {
     '#stSheet .st-opt[onclick="buyScanPack()"]', '#stSheet .st-opt[onclick="openCustomerPortal()"]',
     '.scm-upsell', '#aimBuyBtn', '#uimBuyBtn', '#uimOutOfScans',
     '.notif-open-link[onclick*="/pricing"]',
-    '.google-btn', '.google-btn + .divider',
+    // (Google: only where the app can do it in the system browser, see
+    // shelfyNativeGoogle below -- app builds before 1.1 have no Browser plugin)
+    ...(window.Capacitor?.Plugins?.Browser ? [] : ['.google-btn', '.google-btn + .divider']),
     // The website's chrome has no place in the app: no footer, no light/dark switch
     // (the theme stays in Settings), no hamburger menu (the bottom nav and the
     // user menu cover it), and on the login page none of the site's links.
@@ -67,6 +70,44 @@ if (typeof window.supabaseClient === 'undefined') {
 }
 
 const supabaseClient = window.supabaseClient;
+
+// ---------- Google sign-in in the native app ----------
+// Google refuses OAuth inside the WebView, so the app (1.1 on, with the
+// @capacitor/browser plugin) opens it in the system browser (a Custom Tab).
+// Supabase then sends the tokens to com.shelfyai.app://login-callback (an
+// intent filter in the app's AndroidManifest; the address must be in
+// Supabase -> Auth -> URL Configuration -> Redirect URLs), the app gets it
+// as appUrlOpen, and the session is set here in the WebView.
+const NATIVE_GOOGLE_CALLBACK = 'com.shelfyai.app://login-callback';
+if (window.SHELFY_NATIVE_APP && window.Capacitor?.Plugins?.Browser && window.Capacitor?.Plugins?.App) {
+  const { Browser, App } = window.Capacitor.Plugins;
+  /** Google sign-in for the app; `returnTo`: where to go once signed in */
+  window.shelfyNativeGoogle = async function (returnTo) {
+    sessionStorage.setItem('shelfy_google_return', returnTo || '/operations');
+    const { data, error } = await supabaseClient.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: NATIVE_GOOGLE_CALLBACK, skipBrowserRedirect: true }
+    });
+    if (error) throw error;
+    await Browser.open({ url: data.url });
+  };
+  App.addListener('appUrlOpen', async ({ url }) => {
+    if (!url || !url.startsWith(NATIVE_GOOGLE_CALLBACK)) return;
+    Browser.close().catch(() => {});
+    const params = new URLSearchParams(url.split('#')[1] || url.split('?')[1] || '');
+    const access_token = params.get('access_token'), refresh_token = params.get('refresh_token');
+    if (!access_token || !refresh_token) {
+      const why = params.get('error_description') || params.get('error') || 'no session came back';
+      alert('Google sign-in failed: ' + why);
+      return;
+    }
+    const { error } = await supabaseClient.auth.setSession({ access_token, refresh_token });
+    if (error) { alert('Google sign-in failed: ' + error.message); return; }
+    const to = sessionStorage.getItem('shelfy_google_return') || '/operations';
+    sessionStorage.removeItem('shelfy_google_return');
+    location.href = to;
+  });
+}
 
 // When a new service worker takes control (after a deploy), offer a refresh
 // so the page can run the freshly-cached code instead of the previous
