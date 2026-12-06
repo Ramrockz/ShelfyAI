@@ -26,8 +26,15 @@ if (window.SHELFY_NATIVE_APP) {
     '#stSheet .st-opt[onclick="buyScanPack()"]', '#stSheet .st-opt[onclick="openCustomerPortal()"]',
     '.scm-upsell', '#aimBuyBtn', '#uimBuyBtn', '#uimOutOfScans',
     '.notif-open-link[onclick*="/pricing"]',
-    '.google-btn', '.google-btn + .divider'
-  ].join(',') + '{display:none !important}';
+    '.google-btn', '.google-btn + .divider',
+    // The website's chrome has no place in the app: no footer, no light/dark switch
+    // (the theme stays in Settings), no hamburger menu (the bottom nav and the
+    // user menu cover it), and on the login page none of the site's links.
+    'footer', '.navbar .theme-toggle-wrapper', '.navbar .hamburger',
+    ...(_path === '/login' ? ['.navbar .nav-links'] : [])
+  ].join(',') + '{display:none !important}'
+    // (phones: the bottom nav does the navigating; a tablet keeps the top links)
+    + '@media (max-width:768px){.navbar .nav-links{display:none !important}}';
   document.head.appendChild(_nativeCss);
 }
 // Eagerly hydrate store from localStorage so it's available synchronously
@@ -70,8 +77,11 @@ const supabaseClient = window.supabaseClient;
 // Now it's the user's call, not a surprise.
 if ('serviceWorker' in navigator) {
   let _bannerShown = false;
+  // (the very first worker taking control is no update: on a first visit, or
+  // the app's first start, there's nothing newer to refresh to)
+  const _hadController = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (_bannerShown) return;
+    if (_bannerShown || !_hadController) return;
     _bannerShown = true;
     showUpdateAvailableBanner();
   });
