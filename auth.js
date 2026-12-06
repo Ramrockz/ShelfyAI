@@ -14,6 +14,9 @@
 // auth.js is the one script every app page (and login.html) loads, which
 // is why this lives here instead of in each page.
 window.SHELFY_NATIVE_APP = /ShelfyApp\//.test(navigator.userAgent);
+/** a native plugin the app has (its JS proxy, or at least its header from the native side) */
+window.shelfyHasPlugin = (name) => !!(window.Capacitor && (window.Capacitor.Plugins?.[name]
+  || (window.Capacitor.PluginHeaders || []).some((h) => h.name === name)));
 if (window.SHELFY_NATIVE_APP) {
   const _path = location.pathname.replace(/\.html$/, '');
   if (_path === '/pricing' || _path === '/plan') location.replace('/settings');
@@ -29,7 +32,7 @@ if (window.SHELFY_NATIVE_APP) {
     '.notif-open-link[onclick*="/pricing"]',
     // (Google: only where the app can do it in the system browser, see
     // shelfyNativeGoogle below -- app builds before 1.1 have no Browser plugin)
-    ...(window.Capacitor?.Plugins?.Browser ? [] : ['.google-btn', '.google-btn + .divider']),
+    ...(window.shelfyHasPlugin('Browser') ? [] : ['.google-btn', '.google-btn + .divider']),
     // The website's chrome has no place in the app: no footer, no light/dark switch
     // (the theme stays in Settings), no hamburger menu (the bottom nav and the
     // user menu cover it), and on the login page none of the site's links.
@@ -79,8 +82,14 @@ const supabaseClient = window.supabaseClient;
 // Supabase -> Auth -> URL Configuration -> Redirect URLs), the app gets it
 // as appUrlOpen, and the session is set here in the WebView.
 const NATIVE_GOOGLE_CALLBACK = 'com.shelfyai.app://login-callback';
-if (window.SHELFY_NATIVE_APP && window.Capacitor?.Plugins?.Browser && window.Capacitor?.Plugins?.App) {
-  const { Browser, App } = window.Capacitor.Plugins;
+if (window.SHELFY_NATIVE_APP && window.shelfyHasPlugin('Browser') && window.shelfyHasPlugin('App')) {
+  // (straight through the bridge where the plugin's JS proxy isn't there)
+  const cap = window.Capacitor;
+  const Browser = cap.Plugins?.Browser || {
+    open: (o) => cap.nativePromise('Browser', 'open', o),
+    close: () => cap.nativePromise('Browser', 'close', {})
+  };
+  const App = cap.Plugins?.App || { addListener: (ev, cb) => cap.addListener('App', ev, cb) };
   /** Google sign-in for the app; `returnTo`: where to go once signed in */
   window.shelfyNativeGoogle = async function (returnTo) {
     sessionStorage.setItem('shelfy_google_return', returnTo || '/operations');
@@ -106,6 +115,20 @@ if (window.SHELFY_NATIVE_APP && window.Capacitor?.Plugins?.Browser && window.Cap
     const to = sessionStorage.getItem('shelfy_google_return') || '/operations';
     sessionStorage.removeItem('shelfy_google_return');
     location.href = to;
+  });
+} else if (window.SHELFY_NATIVE_APP && /^\/login(\.html)?$/.test(location.pathname)) {
+  // (no Google here: say on the login page why -- what the app hands this page)
+  document.addEventListener('DOMContentLoaded', () => {
+    const cap = window.Capacitor;
+    const box = document.querySelector('.login-box');
+    if (!box) return;
+    const note = document.createElement('p');
+    note.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:16px;word-break:break-word';
+    note.textContent = 'Google sign-in needs app 1.1 or newer. App: '
+      + (cap ? 'bridge ' + (cap.getPlatform?.() || '?') + ', plugins: '
+        + ((cap.PluginHeaders || []).map((h) => h.name).join(', ') || Object.keys(cap.Plugins || {}).join(', ') || 'none')
+        : 'no bridge');
+    box.appendChild(note);
   });
 }
 
