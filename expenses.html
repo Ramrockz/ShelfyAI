@@ -3712,6 +3712,15 @@ async function showIngredientMappingModal(expenseData) {
   console.log('=== Detected Items ===');
   console.log(JSON.stringify(detectedItems, null, 2));
 
+  // A line's price as read: the unit price ("2 x 14.95", as the read is
+  // asked for) or already the line's total? Whichever way the lines add up
+  // to the receipt's own total; unit price when the total can't tell.
+  const _num = (v) => (v == null || v === '' ? null : parseFloat(String(v).replace(/[^0-9.]/g, '')));
+  const _receiptTotal = _num(expenseData.amount);
+  const _sumAs = (perUnit) => detectedItems.reduce((s, it) => s + (_num(it.price) || 0) * (perUnit ? (parseFloat(it.quantity) || 1) : 1), 0);
+  const _pricesAreLineTotals = _receiptTotal != null
+    && Math.abs(_sumAs(false) - _receiptTotal) < 0.05 && Math.abs(_sumAs(true) - _receiptTotal) >= 0.05;
+
   // Create mapped items with best matches
   detectedItems.forEach((item, idx) => {
     item.attributes = _expBackfillAttrsFromName(item);
@@ -3837,7 +3846,16 @@ async function showIngredientMappingModal(expenseData) {
       ingredientName: bestMatch?.name || '',
       matchedIngredient: bestMatch || null,
       quantity: itemQty || 1,
-      price: bestMatch ? ((bestMatch.cost_per_unit || bestMatch.price || 0) * itemQty) : itemPrice,
+      // The price is what the receipt says the line cost (its total), matched
+      // or not -- that's what was paid. It used to be replaced by the item's
+      // stored cost_per_unit * qty once matched (Soy Wax kept per gram at
+      // $0.01: a $34.90 line became $0.01, and saving wrote that back as the
+      // item's cost). The stored cost only fills in when the receipt has no
+      // price for the line (receiptPrice false).
+      price: itemPrice != null
+        ? Math.round(itemPrice * (_pricesAreLineTotals ? 1 : (itemQty || 1)) * 100) / 100
+        : (bestMatch ? ((bestMatch.cost_per_unit || bestMatch.price || 0) * itemQty) : null),
+      receiptPrice: itemPrice != null,
       matchScore: bestMatch ? topScore : 0,
       ambiguous,
       confirmed: false
@@ -3954,9 +3972,8 @@ function renderDetectedItems() {
             value="${item.price !== null && item.price !== undefined ? item.price.toFixed(2) : ''}" 
             min="0" 
             step="0.01"
-            ${item.matchedIngredient ? 'readonly' : ''}
             onchange="updateItemPrice(${index}, this.value)"
-            style="width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: ${item.matchedIngredient ? 'var(--bg-panel)' : 'var(--bg-inner)'}; color: var(--text-main); font-size: 13px; box-sizing: border-box; ${item.matchedIngredient ? 'cursor: not-allowed;' : ''}" />
+            style="width: 100%; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-inner); color: var(--text-main); font-size: 13px; box-sizing: border-box;" />
         </div>
       </div>
     </div>
@@ -3989,8 +4006,10 @@ function updateItemQuantity(index, value) {
   const newQty = parseFloat(value) || 0;
   mappedItems[index].quantity = newQty;
   
-  // Recalculate price if ingredient is matched
-  if (mappedItems[index].matchedIngredient) {
+  // Recalculate price if ingredient is matched -- only where the receipt had
+  // no price of its own: a receipt's line total stays what was paid, the
+  // quantity (in the item's unit) just says how much of it that bought
+  if (mappedItems[index].matchedIngredient && !mappedItems[index].receiptPrice) {
     const unitPrice = parseFloat(mappedItems[index].matchedIngredient.cost_per_unit || mappedItems[index].matchedIngredient.price) || 0;
     mappedItems[index].price = unitPrice * newQty;
     // Update just the price field without re-rendering entire list
@@ -4003,6 +4022,8 @@ function updateItemQuantity(index, value) {
 
 function updateItemPrice(index, value) {
   mappedItems[index].price = parseFloat(value) || null;
+  // (typed in by hand: that's the line's price from now on, kept on a quantity change)
+  mappedItems[index].receiptPrice = mappedItems[index].price != null;
 }
 
 // Ranks items by how often they've actually been bought before (counted
@@ -4130,10 +4151,12 @@ function selectIngredientForItem(index, ingredientId) {
     // auto-match's own score/ambiguity said about the ingredient it landed
     // on (which may not even be this one).
     mappedItems[index].confirmed = true;
-    // Auto-calculate price: unit price * quantity
-    const unitPrice = parseFloat(ing.cost_per_unit || ing.price) || 0;
-    const quantity = parseFloat(mappedItems[index].quantity) || 1;
-    mappedItems[index].price = unitPrice * quantity;
+    // Auto-calculate price: unit price * quantity (only where the receipt had none)
+    if (!mappedItems[index].receiptPrice) {
+      const unitPrice = parseFloat(ing.cost_per_unit || ing.price) || 0;
+      const quantity = parseFloat(mappedItems[index].quantity) || 1;
+      mappedItems[index].price = unitPrice * quantity;
+    }
     document.getElementById(`ingredient_search_${index}`).value = ing.name;
     renderDetectedItems();
   }
@@ -4762,8 +4785,10 @@ async function saveQuickIngredient(e) {
       // Creating it right here from a "no match" line is itself a
       // deliberate pick -- same as choosing one from the search dropdown.
       target.confirmed = true;
-      const unitPrice = parseFloat(newIngredient.cost_per_unit) || 0;
-      target.price = unitPrice * (parseFloat(target.quantity) || 1);
+      if (!target.receiptPrice) {
+        const unitPrice = parseFloat(newIngredient.cost_per_unit) || 0;
+        target.price = unitPrice * (parseFloat(target.quantity) || 1);
+      }
       renderDetectedItems();
     } else if (quickCreateTargetIndex === null && typeof ecOpenLine === 'function') {
       document.getElementById('ecItemSheet').dataset.open = '1';
@@ -4865,9 +4890,10 @@ async function confirmIngredientMapping() {
     // carry the real expense id, same as the manual entry flow's own
     // history logging (saveExpense()) -- without that reference, "Reverse
     // inventory" would have nothing to reverse for a scanned expense.
-    // item.price is the LINE total (see mappedItems construction above and
-    // the readonly "Price" field in renderDetectedItems, which auto-fills as
-    // cost_per_unit * qty) -- divide by quantity everywhere a genuine
+    // item.price is the LINE total (see mappedItems construction above: the
+    // receipt's price for the line, else cost_per_unit * qty) -- so the
+    // cost per unit is what was paid / how much it bought, in the item's own
+    // unit (34.90 for 5000 g: $0.007/g) -- divide by quantity everywhere a genuine
     // per-unit cost_per_unit is needed, and never re-multiply it by qty
     // again when summing a total.
     const changesSummary = [];
