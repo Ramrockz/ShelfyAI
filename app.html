@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get the ShelfyAI app</title>
+<meta name="description" content="ShelfyAI on Google Play: inventory for makers.">
+<link rel="icon" href="/favicon-32.png">
+<!-- The short link for bios (Instagram, TikTok): www.shelfyai.com/app. In-app browsers (Instagram's above
+     all) often won't hand a plain play.google.com link to the Play Store app; an intent:// link does. -->
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; text-align: center;
+         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #fff; color: #0f172a; padding: 24px; box-sizing: border-box; }
+  img.icon { width: 96px; height: 96px; border-radius: 22px; }
+  h1 { font-size: 24px; margin: 16px 0 6px; }
+  p { color: #475569; margin: 0 0 22px; }
+  a.btn { display: inline-block; background: #06b6d4; color: #fff; text-decoration: none; font-weight: 700; padding: 14px 26px; border-radius: 12px; }
+  a.web { display: block; margin-top: 16px; color: #0891b2; font-size: 14px; }
+  @media (prefers-color-scheme: dark) { body { background: #0f172a; color: #f1f5f9; } p { color: #94a3b8; } }
+</style>
+</head>
+<body>
+<div>
+  <img class="icon" src="/icon-192.png" alt="">
+  <h1>ShelfyAI</h1>
+  <p>Inventory for makers. Free on Google Play.</p>
+  <a class="btn" id="get" href="https://play.google.com/store/apps/details?id=com.shelfyai.app">Get it on Google Play</a>
+  <a class="web" href="/">Or use it in the browser</a>
+</div>
+<script>
+  (function () {
+    var play = 'https://play.google.com/store/apps/details?id=com.shelfyai.app';
+    var ua = navigator.userAgent;
+    if (!/Android/i.test(ua)) return; // (iPhone, desktop: the page with its button and the browser link)
+    // Android: straight into the Play Store app, the web listing if it can't
+    var intent = 'intent://details?id=com.shelfyai.app#Intent;scheme=market;package=com.android.vending;S.browser_fallback_url='
+      + encodeURIComponent(play) + ';end';
+    document.getElementById('get').href = intent;
+    location.href = intent;
+  })();
+</script>
+</body>
+</html>
