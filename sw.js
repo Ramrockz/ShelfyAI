@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shelfy-v531';
+const CACHE_NAME = 'shelfy-v532';
 
 const STATIC_ASSETS = [
   '/',

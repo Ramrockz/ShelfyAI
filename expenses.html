@@ -3445,7 +3445,7 @@ function calculateExpenseSimilarity(str1, str2) {
   const s1 = str1.toLowerCase().trim();
   const s2 = str2.toLowerCase().trim();
   if (s1 === s2) return 1.0;
-  if (s1.includes(s2) || s2.includes(s1)) return 0.8;
+  if (s1.includes(s2) || s2.includes(s1)) return Math.max(0.8, _expCoverage(s1, s2));
   const words1 = s1.split(/\s+/).filter(w => w.length > 2);
   const words2 = s2.split(/\s+/).filter(w => w.length > 2);
   if (!words1.length || !words2.length) return 0;
@@ -3458,7 +3458,34 @@ function calculateExpenseSimilarity(str1, str2) {
   // products sharing only those generic words used to score as similar as
   // a real match just because something, anything, overlapped.
   const union = new Set([...set1, ...set2]);
-  return common.length / union.size;
+  return Math.max(common.length / union.size, _expCoverage(s1, s2));
+}
+
+// How much of an inventory item's own name (str2) a receipt line (str1)
+// carries. Receipts print the supplier's wording, not yours: "SOY WAX
+// FLAKES 5KG" is your "Soy Wax", "LAVENDER FRAG OIL 250ML" your "Lavender
+// Fragrance Oil", "WOODEN WICK 13MM 50PK" your "Wooden Wicks" -- extra
+// words on the receipt, abbreviations, singular/plural. Jaccard above
+// punishes every extra word on the receipt, so none of those ever reached
+// the 0.6 bar. A word counts as found when it's the same, the same minus a
+// plural s, or one is the other's start (3+ letters: "frag"/"fragrance").
+// All of the item's words found (at least two, or one long one): a strong
+// match; three of four: nearly as strong. Fewer: no say, Jaccard decides.
+function _expCoverage(line, itemName) {
+  const words = (s) => s.split(/[^a-z0-9à-ÿß]+/).filter(w => w.length > 1);
+  const sing = (w) => w.length > 3 ? w.replace(/(es|s)$/, '') : w;
+  const same = (a, b) => {
+    if (a === b || sing(a) === sing(b)) return true;
+    const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+    return short.length >= 3 && !/\d/.test(short) && long.startsWith(short);
+  };
+  const lineWords = words(line), mine = words(itemName);
+  if (!mine.length || !lineWords.length) return 0;
+  const found = mine.filter(w => lineWords.some(l => same(w, l))).length;
+  const cover = found / mine.length;
+  if (cover === 1 && (found >= 2 || mine[0].length >= 4)) return 0.9;
+  if (cover >= 0.75 && found >= 3) return 0.87;
+  return 0;
 }
 
 // Same key/value normalization orders.html's/operations.html's own recipe
@@ -3601,12 +3628,22 @@ async function showIngredientMappingModal(expenseData) {
     // Handle German DD.MM.YYYY or DD.M.YYYY or DD/MM/YYYY
     const dmy = raw.match(/^(\d{1,2})[.\/-](\d{1,2})[.\/-](\d{2,4})$/);
     if (dmy) {
-      let [, d, m, y] = dmy;
+      let [, a, b, y] = dmy;
       if (y.length === 2) y = '20' + y;
-      const candidate = new Date(`${y}-${m.padStart(2,'0')}-${d.padStart(2,'0')}`);
-      if (!isNaN(candidate) && candidate.getFullYear() >= 2015 && candidate.getFullYear() <= new Date().getFullYear() + 1) {
-        parsedDate = candidate.toISOString().split('T')[0];
-      }
+      // Day first (German 04.12.2026) or month first (US 12/04/2026)? Both
+      // readings that make a real date are tried, and the one closest to
+      // today without being in the future wins -- a receipt is scanned soon
+      // after the purchase. (Only day first used to be tried, so a US
+      // receipt of Dec 4 came in as Apr 12.)
+      const iso = (d, m) => `${y}-${String(m).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+      const now = new Date();
+      const readings = [[a, b], [b, a]]
+        .filter(([d, m]) => +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31)
+        .map(([d, m]) => new Date(iso(d, m)))
+        .filter(c => !isNaN(c) && c.getFullYear() >= 2015 && c.getFullYear() <= now.getFullYear() + 1);
+      const past = readings.filter(c => c <= now).sort((x, z) => z - x);
+      const pick = past[0] || readings[0];
+      if (pick) parsedDate = pick.toISOString().split('T')[0];
     } else {
       // Try native parse (ISO, English formats)
       const candidate = new Date(raw);
