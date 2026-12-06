@@ -37,6 +37,9 @@ if (window.SHELFY_NATIVE_APP) {
     // (the theme stays in Settings), no hamburger menu (the bottom nav and the
     // user menu cover it), and on the login page none of the site's links.
     'footer', '.navbar .theme-toggle-wrapper', '.navbar .hamburger',
+    // (no cookie banner either: nothing reads the consent, Shelfy only uses what it needs
+    // to work. If analytics ever comes in, the app needs its own consent for it.)
+    '#shelfy-cookie-banner',
     ...(_path === '/login' ? ['.navbar .nav-links'] : [])
   ].join(',') + '{display:none !important}'
     // (phones: the bottom nav does the navigating; a tablet keeps the top links)
